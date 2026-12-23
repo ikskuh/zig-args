@@ -142,9 +142,10 @@ fn parseInternal(
                 };
 
             var found = false;
-            inline for (comptime std.meta.fieldNames(Generic)) |fld_name| {
-                if (std.mem.eql(u8, pair.name, fld_name)) {
-                    try parseOption(Generic, result_arena_allocator, &result.options, args_iterator, error_handling, &last_error, fld_name, pair.value);
+
+            inline for ((@typeInfo(Generic).@"struct".field_names)) |fld| {
+                if (std.mem.eql(u8, pair.name, fld)) {
+                    try parseOption(Generic, result_arena_allocator, &result.options, args_iterator, error_handling, &last_error, fld, pair.value);
                     found = true;
                 }
             }
@@ -153,11 +154,11 @@ fn parseInternal(
                 if (result.verb) |*verb| {
                     if (!found) {
                         const Tag = std.meta.Tag(Verb);
-                        inline for (comptime std.meta.fieldNames(Verb), comptime std.meta.fieldTypes(Verb)) |verb_name, verb_type| {
+                        inline for (@typeInfo(Verb).@"struct".field_names, @typeInfo(Verb).@"struct".field_types) |verb_name, verb_type| {
                             if (verb.* == @field(Tag, verb_name)) {
                                 if (comptime canHaveFieldsAndIsNotZeroSized(verb_type)) {
-                                    inline for (comptime std.meta.fieldNames(verb_type)) |fld_name| {
-                                        if (std.mem.eql(u8, pair.name, fld_name)) {
+                                    inline for (std.meta.fields(verb_type)) |fld| {
+                                        if (std.mem.eql(u8, pair.name, fld.name)) {
                                             try parseOption(
                                                 verb_type,
                                                 result_arena_allocator,
@@ -165,7 +166,7 @@ fn parseInternal(
                                                 args_iterator,
                                                 error_handling,
                                                 &last_error,
-                                                fld_name,
+                                                fld.name,
                                                 pair.value,
                                             );
                                             found = true;
@@ -196,7 +197,7 @@ fn parseInternal(
                     var found = false;
                     if (@hasDecl(Generic, "shorthands")) {
                         any_shorthands = true;
-                        inline for (comptime std.meta.fieldNames(@TypeOf(Generic.shorthands))) |fld_name| {
+                        inline for (@typeInfo(@TypeOf(Generic.shorthands)).@"struct".field_names) |fld_name| {
                             if (fld_name.len != 1)
                                 @compileError("All shorthand fields must be exactly one character long!");
                             if (fld_name[0] == char) {
@@ -223,17 +224,18 @@ fn parseInternal(
                         if (result.verb) |*verb| {
                             if (!found) {
                                 const Tag = std.meta.Tag(Verb);
-                                inline for (comptime std.meta.fieldNames(Verb), comptime std.meta.fieldTypes(Verb)) |verb_name, VerbType| {
+                                inline for (std.meta.fields(Verb)) |verb_info| {
+                                    const VerbType = verb_info.type;
                                     if (comptime canHaveFieldsAndIsNotZeroSized(VerbType)) {
-                                        if (verb.* == @field(Tag, verb_name)) {
-                                            const target_value = &@field(verb.*, verb_name);
+                                        if (verb.* == @field(Tag, verb_info.name)) {
+                                            const target_value = &@field(verb.*, verb_info.name);
                                             if (@hasDecl(VerbType, "shorthands")) {
                                                 any_shorthands = true;
-                                                inline for (comptime std.meta.fieldNames(@TypeOf(VerbType.shorthands))) |fld_name| {
-                                                    if (fld_name.len != 1)
+                                                inline for (std.meta.fields(@TypeOf(VerbType.shorthands))) |fld| {
+                                                    if (fld.name.len != 1)
                                                         @compileError("All shorthand fields must be exactly one character long!");
-                                                    if (fld_name[0] == char) {
-                                                        const real_name = @field(VerbType.shorthands, fld_name);
+                                                    if (fld.name[0] == char) {
+                                                        const real_name = @field(VerbType.shorthands, fld.name);
                                                         const real_fld_type = @TypeOf(@field(target_value.*, real_name));
 
                                                         // -2 because we stripped of the "-" at the beginning
@@ -275,10 +277,10 @@ fn parseInternal(
         } else {
             if (MaybeVerb) |Verb| {
                 if (result.verb == null) {
-                    inline for (comptime std.meta.fieldNames(Verb), comptime std.meta.fieldTypes(Verb)) |fld_name, FldType| {
-                        if (std.mem.eql(u8, item, fld_name)) {
+                    inline for (std.meta.fields(Verb)) |fld| {
+                        if (std.mem.eql(u8, item, fld.name)) {
                             // found active verb, default-initialize it
-                            result.verb = @unionInit(Verb, fld_name, if (FldType != void) .{} else {});
+                            result.verb = @unionInit(Verb, fld.name, fld.type{});
                         }
                     }
 
@@ -1030,9 +1032,9 @@ fn reserved_argument(arg: []const u8) bool {
 }
 
 fn printOptions(comptime Generic: type, comptime indent: []const u8, writer: *std.Io.Writer) !void {
-    const field_names = comptime std.meta.fieldNames(Generic);
+    const g_struct = @typeInfo(Generic).@"struct";
     comptime var maxOptionLength = 0;
-    inline for (field_names) |field_name| {
+    inline for (g_struct.field_names) |field_name| {
         if (!reserved_argument(field_name)) {
             if (!@hasField(@TypeOf(Generic.meta.option_docs), field_name)) {
                 @compileError("option_docs not specified for field: " ++ field_name);
@@ -1044,11 +1046,11 @@ fn printOptions(comptime Generic: type, comptime indent: []const u8, writer: *st
         }
     }
 
-    inline for (field_names) |field_name| {
+    inline for (g_struct.field_names) |field_name| {
         if (!reserved_argument(field_name)) {
             if (@hasDecl(Generic, "shorthands")) {
                 var foundShorthand = false;
-                inline for (comptime std.meta.fieldNames(@TypeOf(Generic.shorthands))) |shorthand_name| {
+                inline for (@typeInfo(@TypeOf(Generic.shorthands)).@"struct".field_names) |shorthand_name| {
                     const option = @field(Generic.shorthands, shorthand_name);
                     if (std.mem.eql(u8, option, field_name)) {
                         try writer.print("{s}  -{s}, ", .{ indent, shorthand_name });
@@ -1140,17 +1142,16 @@ pub fn printHelpWithVerb(comptime Generic: type, comptime Verb: type, name: []co
     }
 
     try writer.print("Verbs:\n", .{});
-    const verb_field_names = comptime std.meta.fieldNames(Verb);
-    const verb_field_types = comptime std.meta.fieldTypes(Verb);
-    inline for (verb_field_names, verb_field_types, 0..) |verb_name, verb_type, i| {
-        try writer.print("  {s}", .{verb_name});
+    const verb_fields = std.meta.fields(Verb);
+    inline for (verb_fields, 0..) |verb_info, i| {
+        try writer.print("  {s}", .{verb_info.name});
 
-        const VerbMeta = @TypeOf(verb_type.meta);
+        const VerbMeta = @TypeOf(verb_info.type.meta);
         if (@hasField(VerbMeta, "option_docs")) {
             try writer.print(" options:\n", .{});
-            try printOptions(verb_type, "  ", writer);
+            try printOptions(verb_info.type, "  ", writer);
         }
-        if (i < verb_field_names.len - 1) {
+        if (i < verb_fields.len - 1) {
             try writer.print("\n", .{});
         }
     }
